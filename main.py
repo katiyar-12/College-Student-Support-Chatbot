@@ -77,7 +77,7 @@ def classification_node(state : StatePipeline) :
         - Fee payment deadlines, late fees, refunds, scholarships related to fee payment.
         - Course-wise or semester-wise fee details.
 
-        2. rule
+        2. academic
         - Questions related to college rules, regulations, and academic policies.
         - Attendance requirements, examination rules, eligibility criteria.
         - Academic discipline, leave policies, grading, promotion rules.
@@ -107,7 +107,7 @@ def classification_node(state : StatePipeline) :
 
         OR
 
-        rule
+        academic
 
         OR
 
@@ -127,6 +127,7 @@ def academic_node(state : StatePipeline) :
     """extracts info from academic pdf """
     query = state.messages[-1] 
 
+    academic_retriever = academic_retriever("academics_handbook.pdf")
     docs = academic_retriever.invoke(query) 
 
     document = "\n\n".join([doc.page_content for doc in docs])
@@ -139,6 +140,7 @@ def fee_node(state : StatePipeline) :
     """extracts info from fee pdf """
     query = state.messages[-1] 
 
+    fee_retriever = fee_retriever("fee_structure.pdf")
     docs = fee_retriever.invoke(query) 
 
     document = "\n\n".join([doc.page_content for doc in docs])
@@ -203,4 +205,36 @@ def final_node(state : StatePipeline) :
         return {"messages" : ["ai" , response.content.strip()]}
 
 
+from langgraph.graph import StateGraph, START, END
 
+
+builder = StateGraph(StatePipeline )
+
+
+builder.add_node("classify", classification_node)
+builder.add_node("academic", academic_node)
+builder.add_node("fee", fee_node)
+builder.add_node("final", final_node) 
+
+def router(state : StatePipeline) : 
+
+    if state["query_type"] == "fee" : 
+        return "fee"
+    elif  state["query_type"] == "academic" : 
+        return "academic"
+    else : 
+        return "general"
+    
+
+builder.add_edge(START, "classify")
+
+builder.add_edge("classify", router )
+
+builder.add_edge("acdemic", "final")
+builder.add_edge("fee", "final")
+builder.add_edge("general", "final")
+builder.add_edge("final", END) 
+
+app = builder.compile() 
+
+print(app.invoke())
