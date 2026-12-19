@@ -1,5 +1,9 @@
 from langchain.chat_models import init_chat_model 
+from langgraph.graph.message import add_messages 
+from dotenv import load_dotenv 
 
+from langchain.messages import AIMessage , SystemMessage , HumanMessage 
+load_dotenv() 
 # creating model 
 model = init_chat_model(
     "groq:openai/gpt-oss-20b" ,
@@ -22,9 +26,79 @@ from langchain_text_splitters import RecursiveCharacterTextSplitter
 
 from sentence_transformers import SentenceTransformer
 from langchain_community.vectorstores import FAISS
+from langchain_huggingface import HuggingFaceEmbeddings
 
-embedding_model = SentenceTransformer("sentence-transformers/all-MiniLM-L6-v2")
+embedding_model = HuggingFaceEmbeddings(
+    model_name="sentence-transformers/all-MiniLM-L6-v2"
+)
+from typing import TypedDict , Annotated
 
+
+class StatePipeline(TypedDict) : 
+    programme : str 
+    messages : Annotated[list , add_messages]
+    query_type : str 
+    retrieved_text : str 
+
+
+def classification_node(state : StatePipeline) : 
+
+    query = state["messages"][-1].content
+    programme = state["programme"] 
+
+    f"""You are a helpful ai assistant for {programme} students"""
+    
+    prompt = f"""
+        You are a query classification assistant for a college student support system.
+
+        Student's programme: {programme}
+
+        Classify the student's query into exactly ONE category:
+
+        1. fee
+        - College tuition fees, semester fees, examination fees, and admission fees.
+        - Fee payment deadlines, late fees, refunds, and fee-related scholarships.
+        - Course-wise or semester-wise fee details.
+
+        2. academic
+        - College rules, regulations, and academic policies.
+        - Attendance requirements, examination rules, and eligibility criteria.
+        - Leave policies, grading, promotion rules, and student discipline.
+        - Student conduct and institutional regulations.
+
+        3. general
+        - Subject-related doubts and general educational questions.
+        - Programming questions, career guidance, and general knowledge.
+        - Any query unrelated to college fees or institutional policies.
+
+        CLASSIFICATION RULES:
+
+        - Classify according to the actual intent of the query, not individual keywords.
+        - Fee-related queries must be classified as fee.
+        - College rules and policy-related queries must be classified as academic.
+        - All other queries must be classified as general.
+        - The student's programme does not change the classification.
+        - Select exactly one category.
+        - Do not explain your decision.
+        - Do not return JSON, punctuation, or additional text.
+
+        OUTPUT:
+        Return exactly one of these words:
+        fee
+        academic
+        general
+
+        Student query: {query}
+    """
+
+
+
+    response = model.invoke(prompt) 
+
+    return {"query_type" : response.content.strip().lower() } 
+
+
+from langchain_huggingface import HuggingFaceEmbeddings
 
 def build_retriever(path) :
 
@@ -43,91 +117,14 @@ def build_retriever(path) :
     return vectorStor.as_retriever(search_kwargs= {"k" : 4}) 
 
 
-academic_retriever = build_retriever()
-fee_retriever = build_retriever()
-
-from typing import TypedDict , Annotated
- 
-def add_messages() : 
-    pass 
-
-class StatePipeline(TypedDict) : 
-    programme : str 
-    messages : Annotated[list , add_messages]
-    query_type : str 
-    retrieved_text : str 
-
-
-def classification_node(state : StatePipeline) : 
-
-    query = state.messages[-1] 
-    programme = state.programme 
-
-    prompt = f"""
-
-        You are a query classification assistant for a college student support system.
-
-        The student belong to {programme}.
-
-        Your task is to classify the student's query into exactly ONE of the following categories:
-
-        1. fee
-        - Questions related to college fees.
-        - Tuition fees, semester fees, examination fees, admission fees.
-        - Fee payment deadlines, late fees, refunds, scholarships related to fee payment.
-        - Course-wise or semester-wise fee details.
-
-        2. academic
-        - Questions related to college rules, regulations, and academic policies.
-        - Attendance requirements, examination rules, eligibility criteria.
-        - Academic discipline, leave policies, grading, promotion rules.
-        - Student conduct and institutional regulations.
-
-        3. general
-        - Questions that do not belong to the fee or rule book categories.
-        - General educational questions, subject-related doubts, career guidance,
-            programming questions, and general knowledge.
-        - Any question unrelated to the college fee structure or institutional rules.
-
-        CLASSIFICATION RULES:
-
-        - Understand the actual intent of the student's query.
-        - Do not classify based only on individual keywords.
-        - If the student asks about fees, return fee.
-        - If the student asks about college rules or policies, return rule.
-        - If the student asks a general academic or unrelated question, return general.
-        - The student's course (BCA, BCom, or BSc) does not change the classification.
-        - Return exactly one category.
-        - Do not provide explanations.
-        - Do not return JSON, punctuation, or additional text.
-
-        OUTPUT FORMAT:
-
-        fee
-
-        OR
-
-        academic
-
-        OR
-
-        general
-
-        query is {query}
-    """
-
-
-    response = model.invoke(prompt) 
-
-    return {"query_type" : response.content.split()} 
-
+academic_retriever = build_retriever("academics_handbook.pdf")
+fee_retriever = build_retriever("fee_structure.pdf")
 
 
 def academic_node(state : StatePipeline) : 
     """extracts info from academic pdf """
-    query = state.messages[-1] 
+    query = state["messages"][-1].content
 
-    academic_retriever = academic_retriever("academics_handbook.pdf")
     docs = academic_retriever.invoke(query) 
 
     document = "\n\n".join([doc.page_content for doc in docs])
@@ -138,9 +135,11 @@ def academic_node(state : StatePipeline) :
 
 def fee_node(state : StatePipeline) : 
     """extracts info from fee pdf """
-    query = state.messages[-1] 
 
-    fee_retriever = fee_retriever("fee_structure.pdf")
+
+    query = state["messages"][-1].content
+
+    
     docs = fee_retriever.invoke(query) 
 
     document = "\n\n".join([doc.page_content for doc in docs])
@@ -158,9 +157,8 @@ def general_node(state : StatePipeline) :
 def final_node(state : StatePipeline) : 
     """generates the final answer personalized for the student"""
 
-    programme =  state.get(programme , "UNKNOWN")
-    query = state.message[-1] 
-    query
+    programme =  state["programme"]
+    query = state["messages"][-1].content
 
     retrieved_text = state["retrieved_text"]
 
@@ -174,7 +172,7 @@ def final_node(state : StatePipeline) :
         """
         response = model.invoke(prompt) 
 
-        return {"messages" : ["ai" , response.content.strip()]}
+        return {"messages" : [AIMessage(content=response.content.strip())]}
     else :
 
         prompt = f"""
@@ -202,7 +200,7 @@ def final_node(state : StatePipeline) :
 
         response = model.invoke(prompt) 
 
-        return {"messages" : ["ai" , response.content.strip()]}
+        return {"messages" : [AIMessage(response.content.strip())]}
 
 
 from langgraph.graph import StateGraph, START, END
@@ -214,6 +212,8 @@ builder = StateGraph(StatePipeline )
 builder.add_node("classify", classification_node)
 builder.add_node("academic", academic_node)
 builder.add_node("fee", fee_node)
+builder.add_node("general", general_node)
+
 builder.add_node("final", final_node) 
 
 def router(state : StatePipeline) : 
@@ -227,14 +227,33 @@ def router(state : StatePipeline) :
     
 
 builder.add_edge(START, "classify")
+builder.add_conditional_edges("classify", router )
 
-builder.add_edge("classify", router )
-
-builder.add_edge("acdemic", "final")
+builder.add_edge("academic", "final")
 builder.add_edge("fee", "final")
 builder.add_edge("general", "final")
 builder.add_edge("final", END) 
 
 app = builder.compile() 
 
-print(app.invoke())
+
+programme = ""
+
+course = int(input("Enter Your Programme 1 , 2 , 3 : "))
+if course == 1 : 
+    programme = "BBA" 
+        
+elif course == 2 : 
+    programme = "BSC" 
+elif course == 3 : 
+    programme = "BCOM (H)" 
+
+
+while True and programme != "" : 
+    query = input("YOU : ")
+    result = app.invoke(
+       { "programme" : programme , 
+        "messages" : [HumanMessage(query)]}
+    )
+
+    print("AI : " , result["messages"][-1].content )
