@@ -121,6 +121,8 @@ def classification_node(state : StatePipeline) :
 
     return {"query_type" : response.content.split()} 
 
+
+
 def academic_node(state : StatePipeline) : 
     """extracts info from academic pdf """
     query = state.messages[-1] 
@@ -130,6 +132,8 @@ def academic_node(state : StatePipeline) :
     document = "\n\n".join([doc.page_content for doc in docs])
 
     return {"retrieved_text" : document } 
+
+
 
 def fee_node(state : StatePipeline) : 
     """extracts info from fee pdf """
@@ -151,6 +155,52 @@ def general_node(state : StatePipeline) :
 
 def final_node(state : StatePipeline) : 
     """generates the final answer personalized for the student"""
-    
-    # programme = 
-    pass 
+
+    programme =  state.get(programme , "UNKNOWN")
+    query = state.message[-1] 
+    query
+
+    retrieved_text = state["retrieved_text"]
+
+    if retrieved_text == "NO RETRIVEL NEEDED" : 
+        prompt = f"""
+            You are a helpful AI assistant for {programme} students.
+            Answer the student's query clearly, accurately, and in simple language. Explain concepts step by step when needed. Keep the answer relevant to the student's question and avoid unnecessary information.
+            If the question is unclear, ask for clarification.
+
+            query is {query}
+        """
+        response = model.invoke(prompt) 
+
+        return {"messages" : ["ai" , response.content.strip()]}
+    else :
+
+        prompt = f"""
+        
+            You are a context-based question answering assistant.
+
+            Answer the student's query using ONLY the information provided in the context.
+
+            Instructions:
+            - Carefully understand the student's query.
+            - Extract the relevant information from the context.
+            - Provide a clear, accurate, and concise answer.
+            - Do not invent or assume information.
+            - If the answer is not available in the context, clearly state that the provided documents do not contain the required information.
+
+            Context:
+            {retrieved_text}
+
+            Student Query:
+            {query}
+
+            Answer:
+
+        """
+
+        response = model.invoke(prompt) 
+
+        return {"messages" : ["ai" , response.content.strip()]}
+
+
+
